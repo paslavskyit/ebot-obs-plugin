@@ -30,7 +30,7 @@ static void on_frontend(enum obs_frontend_event event, void *)
 		ebot::scene_watch_unbind();
 		ebot::bridge_shutdown();
 		break;
-	// Старт/стоп стріму й запису — пушем: сервер не опитує OBS поза ефіром і
+	// Старт/стоп стріму й запису — пушем: сервер не опитує OBS поза етером і
 	// будить сторожа одразу, а не на наступному 15-секундному тіку.
 	case OBS_FRONTEND_EVENT_STREAMING_STARTED:
 	case OBS_FRONTEND_EVENT_RECORDING_STARTED:
@@ -39,9 +39,9 @@ static void on_frontend(enum obs_frontend_event event, void *)
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
 	case OBS_FRONTEND_EVENT_RECORDING_STOPPED:
 		ebot::relay().push(ebot::outputs_frame());
-		// Поза ефіром мікрофон ніхто не читає — лічильник (колбек на кожен
+		// Поза етером мікрофон ніхто не читає — лічильник (колбек на кожен
 		// аудіоблок) не тримаємо до наступного стріму. Крім входу, чий рівень
-		// іде пушем: ефект оверлея сервер вмикав і для прев'ю поза ефіром.
+		// іде пушем: ефект оверлея сервер вмикав і для прев'ю поза етером.
 		if (!obs_frontend_streaming_active() && !obs_frontend_recording_active())
 			ebot::bridge_shutdown(true);
 		break;

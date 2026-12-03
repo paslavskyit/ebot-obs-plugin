@@ -100,4 +100,24 @@ void clear_config()
 	save_config(Saved{});
 }
 
+DockPrefs load_dock_prefs()
+{
+	DockPrefs prefs;
+	OBSDataAutoRelease data = obs_data_create_from_json_file(module_path("dock.json").c_str());
+	if (!data)
+		return prefs;
+	prefs.hidden = parse_dock_tabs(obs_data_get_string(data, "hidden"));
+	prefs.docks = parse_dock_tabs(obs_data_get_string(data, "docks"));
+	return prefs;
+}
+
+void save_dock_prefs(const DockPrefs &prefs)
+{
+	os_mkdirs(module_path("").c_str());
+	OBSDataAutoRelease data = obs_data_create();
+	obs_data_set_string(data, "hidden", join_dock_tabs(prefs.hidden).c_str());
+	obs_data_set_string(data, "docks", join_dock_tabs(prefs.docks).c_str());
+	obs_data_save_json_safe(data, module_path("dock.json").c_str(), "tmp", "bak");
+}
+
 } // namespace ebot
