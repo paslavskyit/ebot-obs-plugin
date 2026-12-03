@@ -158,6 +158,22 @@ int main()
 	sized.font_px = 99; // поза межами — сторінка лишає свій розмір
 	assert(dock_enter_path("c", sized) == "/api/obs/dock/enter?code=c&bg=%23000000");
 
+	// Плагін 0.6: сховані вкладки пульта й окремі доки. В адресу йдуть лише назви
+	// вкладок сторінки /dock (дзеркало OBS_DOCK_TAB_IDS сервера) — решту він відкине.
+	assert(DOCK_TABS.size() == 6);
+	assert(is_dock_tab("music") && !is_dock_tab("admin") && !is_dock_tab(""));
+	assert(parse_dock_tabs("raid,nope,music,raid, ") == (std::vector<std::string>{"music", "raid"}));
+	assert(parse_dock_tabs("").empty());
+	assert(join_dock_tabs({"music", "raid"}) == "music,raid");
+	assert(join_dock_tabs({}).empty());
+	assert(dock_id("music") == "ebot-dock-music");
+	assert(dock_enter_path("c", sized, "music") == "/api/obs/dock/enter?code=c&bg=%23000000&only=music");
+	assert(dock_enter_path("c", DockTheme{}, "admin") == "/api/obs/dock/enter?code=c");
+	assert(dock_enter_path("c", DockTheme{}, "", {"viewers", "nope", "raid"}) ==
+	       "/api/obs/dock/enter?code=c&hide=viewers%2Craid");
+	// Окремий док показує один розділ: сховані вкладки основного пульта його не стосуються.
+	assert(dock_enter_path("c", DockTheme{}, "music", {"music"}) == "/api/obs/dock/enter?code=c&only=music");
+
 	// Заокруглення камери: px з сервера — у межах, сміття — 0.
 	assert(clamp_mask_px(24.4) == 24);
 	assert(clamp_mask_px(24.6) == 25);

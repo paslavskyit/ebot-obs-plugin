@@ -308,7 +308,39 @@ static bool is_hex_color(const std::string &value)
 	       std::all_of(value.begin() + 1, value.end(), [](unsigned char c) { return std::isxdigit(c); });
 }
 
-std::string dock_enter_path(const std::string &code, const DockTheme &theme)
+bool is_dock_tab(const std::string &id)
+{
+	return std::find(DOCK_TABS.begin(), DOCK_TABS.end(), id) != DOCK_TABS.end();
+}
+
+std::vector<std::string> parse_dock_tabs(const std::string &csv)
+{
+	std::set<std::string> listed;
+	std::stringstream stream(csv);
+	for (std::string id; std::getline(stream, id, ',');)
+		listed.insert(id);
+	std::vector<std::string> tabs;
+	for (const std::string &id : DOCK_TABS)
+		if (listed.count(id))
+			tabs.push_back(id);
+	return tabs;
+}
+
+std::string join_dock_tabs(const std::vector<std::string> &tabs)
+{
+	std::string csv;
+	for (const std::string &id : tabs)
+		csv += (csv.empty() ? "" : ",") + id;
+	return csv;
+}
+
+std::string dock_id(const std::string &tab)
+{
+	return "ebot-dock-" + tab;
+}
+
+std::string dock_enter_path(const std::string &code, const DockTheme &theme, const std::string &only,
+			    const std::vector<std::string> &hidden)
 {
 	std::string path = "/api/obs/dock/enter?code=" + url_encode(code);
 	const std::pair<const char *, const std::string *> colors[] = {
@@ -320,6 +352,11 @@ std::string dock_enter_path(const std::string &code, const DockTheme &theme)
 			path += std::string("&") + key + "=" + url_encode(*value);
 	if (theme.font_px >= DOCK_FONT_PX_MIN && theme.font_px <= DOCK_FONT_PX_MAX)
 		path += "&fs=" + std::to_string(theme.font_px);
+	if (is_dock_tab(only))
+		return path + "&only=" + only;
+	std::string hide = join_dock_tabs(parse_dock_tabs(join_dock_tabs(hidden)));
+	if (!hide.empty())
+		path += "&hide=" + url_encode(hide);
 	return path;
 }
 

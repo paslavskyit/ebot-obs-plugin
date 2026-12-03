@@ -154,8 +154,20 @@ struct DockTheme {
 constexpr int DOCK_FONT_PX_MIN = 9;
 constexpr int DOCK_FONT_PX_MAX = 32;
 std::string hex_color(int r, int g, int b);
+// Вкладки сторінки пульта. Дзеркало: OBS_DOCK_TAB_IDS (constants) і TABS сторінки /dock
+// основного репо — сервер пропускає в адресу пульта лише ці назви.
+inline const std::vector<std::string> DOCK_TABS = {"broadcast", "events", "music", "redeems", "viewers", "raid"};
+bool is_dock_tab(const std::string &id);
+// Список вкладок рядком «music,raid» (так він лежить у налаштуваннях плагіна): лише
+// відомі назви, без повторів, у порядку DOCK_TABS.
+std::vector<std::string> parse_dock_tabs(const std::string &csv);
+std::string join_dock_tabs(const std::vector<std::string> &tabs);
+// Назва доку OBS для окремого розділу — стала: за нею OBS пам'ятає місце доку.
+std::string dock_id(const std::string &tab);
 // /api/obs/dock/enter?code=…&bg=%23rrggbb… — невалідні кольори просто не йдуть.
-std::string dock_enter_path(const std::string &code, const DockTheme &theme);
+// only — один розділ без навігації (окремий док); hidden — вкладки, сховані в основному пульті.
+std::string dock_enter_path(const std::string &code, const DockTheme &theme, const std::string &only = "",
+			    const std::vector<std::string> &hidden = {});
 
 struct MicLevel {
 	size_t samples = 0;
