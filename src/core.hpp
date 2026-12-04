@@ -125,6 +125,10 @@ bool is_newer_version(const std::string &latest, const std::string &current);
 bool path_under(const std::string &path, const std::string &dir);
 bool is_safe_token(const std::string &token);
 std::string json_quote(const std::string &text);
+// Відбитки ключів виходів трансляції (метод релею get_stream_targets): сервер за ними знаходить
+// трансляцію YouTube, куди йде OBS. {"targets":[{"active":true,"key_sha256":"…"}]} — порожні
+// відкидає, однакові зливає (активний, якщо хоч один такий вихід веде етер), активні — першими.
+std::string stream_targets_json(const std::vector<std::pair<bool, std::string>> &entries);
 double peak_to_db(const float *peaks, int channels);
 // Значення з сервера (px джерела) → 0..WEBCAM_MASK_MAX_PX; NaN і мінус — 0.
 int clamp_mask_px(double value);

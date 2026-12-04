@@ -9,6 +9,8 @@
 #include <obs.hpp>
 #include <obs-frontend-api.h>
 #include <plugin-support.h>
+#include <QByteArray>
+#include <QCryptographicHash>
 #include <chrono>
 #include <map>
 #include <mutex>
@@ -345,6 +347,31 @@ static std::string obs_call(obs_data_t *params)
 	return call(request.c_str(), data);
 }
 
+// Ключ трансляції = право вести етер: з цієї функції виходить лише його SHA-256.
+static std::string key_sha256(obs_service_t *service)
+{
+	const char *key = service ? obs_service_get_connect_info(service, OBS_SERVICE_CONNECT_INFO_STREAM_KEY) : nullptr;
+	if (!key || !*key)
+		return {};
+	return QCryptographicHash::hash(QByteArray(key), QCryptographicHash::Sha256).toHex().toStdString();
+}
+
+static bool collect_output_target(void *param, obs_output_t *output)
+{
+	auto *entries = static_cast<std::vector<std::pair<bool, std::string>> *>(param);
+	entries->emplace_back(obs_output_active(output), key_sha256(obs_output_get_service(output)));
+	return true;
+}
+
+// Головна служба (її ключ видно й до етеру) + служби всіх виходів: Multiple RTMP, Aitum Multistream.
+static std::string get_stream_targets()
+{
+	std::vector<std::pair<bool, std::string>> entries;
+	entries.emplace_back(obs_frontend_streaming_active(), key_sha256(obs_frontend_get_streaming_service()));
+	obs_enum_outputs(collect_output_target, &entries);
+	return stream_targets_json(entries);
+}
+
 std::string dispatch(const std::string &method, obs_data_t *params)
 {
 	if (method == "get_scenes_list")
@@ -373,6 +400,8 @@ std::string dispatch(const std::string &method, obs_data_t *params)
 		return set_mic_level_push(params);
 	if (method == "set_webcam_mask")
 		return set_webcam_mask(params);
+	if (method == "get_stream_targets")
+		return get_stream_targets();
 	throw std::runtime_error("Unknown method: " + method);
 }
 
