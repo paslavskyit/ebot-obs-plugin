@@ -1,6 +1,6 @@
-// Док «єБот»: зверху — шапка (логотип-кнопка в кабінет, канал і стан, «Оновити пульт»,
-// «⋯») і прив'язка, нижче — пульт: сторінка /dock сайту у вбудованому браузері OBS
-// (obs-browser). Розділ пульта можна винести окремим доком OBS («⋯ → Окремий док») —
+// Док «єБот»: зверху — шапка (логотип-кнопка в кабінет, канал і стан, «Оновити док»,
+// «⋯») і прив'язка, нижче — док: сторінка /dock сайту у вбудованому браузері OBS
+// (obs-browser). Розділ доку можна винести окремим доком OBS («⋯ → Окремий док») —
 // там лише сторінка одного розділу. Стан читається таймером раз на 0,5 с і одразу
 // після кожного кліку.
 #include "dock.hpp"
@@ -49,16 +49,16 @@
 
 namespace ebot {
 
-// Пульт у доці — основний (усі вкладки сторінки) чи окремий (один розділ). У кожного
-// свій браузер і свій одноразовий код; сховище cookies спільне, тож сесія пульта одна.
+// Док — основний (усі вкладки сторінки) чи окремий (один розділ). У кожного
+// свій браузер і свій одноразовий код; сховище cookies спільне, тож сесія доку одна.
 struct Panel {
-	std::string only;             // "" — основний пульт; інакше розділ із DOCK_TABS
+	std::string only;             // "" — основний док; інакше розділ із DOCK_TABS
 	QPointer<QWidget> root;       // вміст дока (його знищить OBS разом з доком)
 	QPointer<QVBoxLayout> layout; // сюди стає браузер
-	QPointer<QLabel> note;        // підказка: «Відкриваємо пульт…», збій, «не підключено»
+	QPointer<QLabel> note;        // підказка: «Відкриваємо док…», збій, «не підключено»
 	QPointer<QCefWidget> browser;
 	int gen = 0;           // лише UI-потік
-	bool loaded = false;   // пульт відкрито для поточного токена
+	bool loaded = false;   // док відкрито для поточного токена
 	bool failed = false;   // код не отримали — спробуємо, щойно релей підключиться
 	int retry_attempt = 0; // невдалі автоповтори коду поспіль
 	qint64 retry_at = 0;   // не раніше (мс, QDateTime); 0 — без автоповтору (429)
@@ -71,7 +71,7 @@ static Panel g_main;
 static std::map<std::string, Panel> g_extra; // окремі доки за назвою розділу
 static DockPrefs g_prefs;                    // сховані вкладки й окремі доки цього ПК
 static bool g_frontend_ready = false;        // FINISHED_LOADING: можна піднімати CEF
-static bool g_no_browser = false;            // OBS без obs-browser — пульту нема де жити
+static bool g_no_browser = false;            // OBS без obs-browser — доку нема де жити
 
 static QString t(const char *key)
 {
@@ -127,7 +127,7 @@ static int obs_font_px()
 	return f.pixelSize() > 0 ? f.pixelSize() : qRound(f.pointSizeF() * 96.0 / 72.0);
 }
 
-// Кольори й шрифт поточної теми OBS: пульт малюється ними й не вирізняється серед доків.
+// Кольори й шрифт поточної теми OBS: док малюється ними й не вирізняється серед доків.
 static DockTheme current_theme()
 {
 	QPalette p = QApplication::palette();
@@ -141,7 +141,7 @@ static DockTheme current_theme()
 	return theme;
 }
 
-// Підказка пульта; rich — текст з посиланням (уже екранований). Той самий текст не
+// Підказка доку; rich — текст з посиланням (уже екранований). Той самий текст не
 // переписуємо: окремий док показує свою підказку щотіку таймера, а setText скидав би
 // наведення на посилання.
 static void show_note(Panel &panel, const QString &text, bool rich = false)
@@ -173,7 +173,7 @@ static bool ensure_cef()
 	}
 	g_cef->init_browser();
 	g_cef->wait_for_browser_init();
-	// Своє сховище cookies: сесія пульта не змішується з іншими браузерними
+	// Своє сховище cookies: сесія доку не змішується з іншими браузерними
 	// доками й не чіпає вхід у кабінет у звичайному браузері.
 	g_cookies = g_cef->create_cookie_manager("ebot_dock", true);
 	return true;
@@ -203,7 +203,7 @@ static Panel *panel_for(const std::string &only)
 }
 
 // Кожне відкриття — новий одноразовий код: сервер не пускає код двічі.
-// manual — кнопка «Оновити пульт», нова тема чи інший набір вкладок: паузи автоповтору з нуля.
+// manual — кнопка «Оновити док», нова тема чи інший набір вкладок: паузи автоповтору з нуля.
 static void load_panel(Panel &panel, bool manual = true)
 {
 	if (!panel.root || !panel.layout || !ensure_cef())
@@ -223,21 +223,21 @@ static void load_panel(Panel &panel, bool manual = true)
 		QMetaObject::invokeMethod(
 			QCoreApplication::instance(),
 			[gen, only, hidden, theme, code, status] {
-				// Окремий док за цей час могли прибрати — шукаємо пульт заново.
+				// Окремий док за цей час могли прибрати — шукаємо док заново.
 				Panel *target = panel_for(only);
 				if (!target || gen != target->gen || !g_cef || !target->root || !target->layout)
 					return;
 				if (code.empty()) {
 					// Повтор — з паузою 5 → 60 с, а після 429 лише вручну:
 					// інакше док стукав двічі на секунду, і ліміт сервера на
-					// адресу закривав пульт усім за тим самим NAT.
+					// адресу закривав док усім за тим самим NAT.
 					target->failed = true;
 					target->retry_at = dock_auto_retry(status)
 								   ? QDateTime::currentMSecsSinceEpoch() +
 									     dock_retry_delay_ms(target->retry_attempt++)
 								   : 0;
 					// Дія тут же, а не «натисніть ↻»: іконка без підпису, і назви
-					// «Оновити пульт» на екрані не видно (аудит 25.10.2026).
+					// «Оновити док» на екрані не видно (аудит 25.10.2026).
 					show_note(*target,
 						  t("Dock.Failed").toHtmlEscaped() +
 							  QString(" <a href=\"retry\">%1</a>").arg(t("Dock.Retry").toHtmlEscaped()),
@@ -252,7 +252,7 @@ static void load_panel(Panel &panel, bool manual = true)
 	}).detach();
 }
 
-// «Від'єднати» — пульт закривається і його сесія стирається з цього сховища.
+// «Від'єднати» — док закривається і його сесія стирається з цього сховища.
 static void unload_panel(Panel &panel)
 {
 	panel.loaded = false;
@@ -265,7 +265,7 @@ static void unload_panel(Panel &panel)
 	show_note(panel, "");
 }
 
-// Браузер пульта знищується: вихід з OBS, окремий док прибрали чи закрили хрестиком.
+// Браузер доку знищується: вихід з OBS, окремий док прибрали чи закрили хрестиком.
 static void close_browser(Panel &panel)
 {
 	++panel.gen;
@@ -286,7 +286,7 @@ static QDockWidget *dock_of(QWidget *widget)
 	return nullptr;
 }
 
-// Таймер веде кожен пульт однаково: відкрити, коли канал прив'язано й док на екрані,
+// Таймер веде кожен док однаково: відкрити, коли канал прив'язано й док на екрані,
 // повторити після збою, закрити після «Від'єднати».
 static void drive_panel(Panel &panel, bool linked, LinkState state)
 {
@@ -317,7 +317,7 @@ static void drive_panel(Panel &panel, bool linked, LinkState state)
 		show_note(panel, t("Dock.NotLinked"));
 }
 
-// «Оновити пульт» і нова тема OBS — для всіх відкритих пультів: в окремих доків
+// «Оновити док» і нова тема OBS — для всіх відкритих доків: в окремих доків
 // своєї кнопки нема.
 static void reload_all()
 {
@@ -411,7 +411,7 @@ static bool extra_dock_open(const std::string &tab)
 }
 
 // Меню «⋯ → Окремий док»: поставили галочку — розділ відкривається ще одним доком OBS,
-// зняли — док зникає з OBS разом з браузером. Розділ в основному пульті лишається.
+// зняли — док зникає з OBS разом з браузером. Розділ в основному доці лишається.
 static void set_extra_dock(const std::string &tab, bool on)
 {
 	if (on) {
@@ -603,8 +603,8 @@ static std::string diagnostics_text()
 void create_dock()
 {
 	g_prefs = load_dock_prefs();
-	// Пульт (сторінка) — врівень із краями доку, як браузерні доки самого OBS:
-	// у пульта свої поля, і поля дока навколо давали подвійну рамку. Поля має
+	// Док (сторінка) — врівень із краями доку, як браузерні доки самого OBS:
+	// у доку свої поля, і поля дока навколо давали подвійну рамку. Поля має
 	// лише смуга стану й кнопок над ним.
 	auto *root = new QWidget();
 	auto *layout = new QVBoxLayout(root);
@@ -651,8 +651,8 @@ void create_dock()
 	g_main.note = note;
 
 	// Шапка прив'язаного каналу — один рядок (03.12.2026): ліворуч «@нік» зі станом під
-	// ним, праворуч три кнопки — логотип «єБот ↗» у кабінет, «Оновити пульт» і «⋯».
-	// Пульту нижче потрібне місце, тож окремого рядка стану в спокійному стані нема.
+	// ним, праворуч три кнопки — логотип «єБот ↗» у кабінет, «Оновити док» і «⋯».
+	// Доку нижче потрібне місце, тож окремого рядка стану в спокійному стані нема.
 	// Оновити й «⋯» — квадратні кнопки з іконками самої теми OBS (класи
 	// icon-refresh / icon-dots-vert: тема малює їх сама, світла й темна). Гліфи
 	// шрифту (↻ ✕) тема не мала — кнопки були порожні (11.10.2026). Тема без
@@ -693,7 +693,7 @@ void create_dock()
 	auto *more_btn = icon_button("icon-dots-vert", QStyle::SP_ToolBarHorizontalExtensionButton, "Button.More");
 	auto *more_menu = new QMenu(more_btn);
 	QAction *diag_action = more_menu->addAction(t("Button.CopyDiagnostics"));
-	// «Вкладки пульта»: знята галочка прибирає вкладку з навігації основного пульта.
+	// «Вкладки доку»: знята галочка прибирає вкладку з навігації основного доку.
 	// «Окремий док»: розділ відкривається ще одним доком OBS; галочка — док відкрито.
 	QMenu *tabs_menu = more_menu->addMenu(t("Menu.Tabs"));
 	QMenu *docks_menu = more_menu->addMenu(t("Menu.OwnDock"));
@@ -704,7 +704,7 @@ void create_dock()
 		shown->setChecked(std::find(g_prefs.hidden.begin(), g_prefs.hidden.end(), tab) == g_prefs.hidden.end());
 		QObject::connect(shown, &QAction::triggered, [shown, tab](bool on) {
 			std::vector<std::string> hidden = with_tab(g_prefs.hidden, tab, !on);
-			// Останню вкладку не ховаємо: порожній пульт нічим було б закрити.
+			// Останню вкладку не ховаємо: порожній док нічим було б закрити.
 			if (hidden.size() >= DOCK_TABS.size()) {
 				shown->setChecked(true);
 				return;
@@ -736,7 +736,7 @@ void create_dock()
 			   static_cast<QWidget *>(update), static_cast<QWidget *>(note)})
 		strip_layout->addWidget(w);
 	layout->addWidget(strip);
-	// Поки пульту нема (не прив'язано, OBS без браузера) — кнопки притиснуті догори.
+	// Поки доку нема (не прив'язано, OBS без браузера) — кнопки притиснуті догори.
 	auto *filler = new QWidget();
 	layout->addWidget(filler, 1);
 
@@ -866,7 +866,7 @@ void create_dock()
 
 void dock_frontend_ready()
 {
-	g_frontend_ready = true; // таймер дока сам відкриє пульти, якщо канал прив'язано
+	g_frontend_ready = true; // таймер дока сам відкриє доки, якщо канал прив'язано
 }
 
 void dock_theme_changed()

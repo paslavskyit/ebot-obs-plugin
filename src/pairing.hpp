@@ -15,7 +15,7 @@ std::string channel_name();
 void set_channel_name(const std::string &channel);
 std::string update_url();
 void check_update_async();
-// Одноразовий код входу в пульт (POST /api/obs/dock/handoff relay-токеном): у
+// Одноразовий код входу в док (POST /api/obs/dock/handoff relay-токеном): у
 // посилання браузера доку йде код на хвилину, а не сам токен. "" — без токена
 // чи збій (http_status — відповідь сервера, 0 — мережа). Блокує — кликати з
 // робочого потоку.

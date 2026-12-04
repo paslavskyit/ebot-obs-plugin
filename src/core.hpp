@@ -82,7 +82,7 @@ constexpr int SILENCE_LIMIT_MS = 35000; // жодного кадру (навіт
 // стріму через пів хвилини після того, як стример побачив «не вдалося».
 constexpr int REQUEST_STALE_MS = 5000;
 
-// Пульт у доці: повтор одноразового коду, коли сервер не дав його (503, мережа).
+// Док: повтор одноразового коду, коли сервер не дав його (503, мережа).
 // Раніше повтор ішов на кожному тіку таймера дока — двічі на секунду без кінця.
 constexpr int DOCK_RETRY_FIRST_MS = 5000;
 constexpr int DOCK_RETRY_MAX_MS = 60000;
@@ -111,7 +111,7 @@ bool is_safe_verify_url(const std::string &url);
 // jitter — від 0 до 1 (випадкове), attempt — 0 для першої спроби.
 int reconnect_delay_ms(int attempt, double jitter);
 int rejected_retry_delay_ms(int attempt, double jitter);
-// Пауза перед повтором коду пульта; 429 («забагато спроб») — без автоповтору:
+// Пауза перед повтором коду доку; 429 («забагато спроб») — без автоповтору:
 // кожна спроба лише продовжує блок, і то для всіх за тією самою адресою.
 int dock_retry_delay_ms(int attempt);
 bool dock_auto_retry(unsigned long http_status);
@@ -143,9 +143,9 @@ CloseKind classify_close(unsigned short code);
 // відхиляє поганий токен ще до accept), решта — мережа чи деплой, пробуємо ще.
 CloseKind classify_handshake(unsigned long http_status);
 
-// Пульт у доці: кольори поточної теми OBS для сторінки /dock. Ключі — ті самі,
+// Док: кольори поточної теми OBS для сторінки /dock. Ключі — ті самі,
 // що OBS_DOCK_THEME_KEYS сервера; сервер (і сторінка) приймають лише #rrggbb.
-// font_px — розмір шрифту OBS (Налаштування → Вигляд) у px: пульт масштабується
+// font_px — розмір шрифту OBS (Налаштування → Вигляд) у px: док масштабується
 // разом з ним; поза межами OBS_DOCK_FONT_PX_* сервера не передається.
 struct DockTheme {
 	std::string bg, panel, fg, muted, border, accent;
@@ -154,8 +154,8 @@ struct DockTheme {
 constexpr int DOCK_FONT_PX_MIN = 9;
 constexpr int DOCK_FONT_PX_MAX = 32;
 std::string hex_color(int r, int g, int b);
-// Вкладки сторінки пульта. Дзеркало: OBS_DOCK_TAB_IDS (constants) і TABS сторінки /dock
-// основного репо — сервер пропускає в адресу пульта лише ці назви.
+// Вкладки сторінки доку. Дзеркало: OBS_DOCK_TAB_IDS (constants) і TABS сторінки /dock
+// основного репо — сервер пропускає в адресу доку лише ці назви.
 inline const std::vector<std::string> DOCK_TABS = {"broadcast", "events", "chat", "music", "redeems", "viewers", "raid"};
 bool is_dock_tab(const std::string &id);
 // Список вкладок рядком «music,raid» (так він лежить у налаштуваннях плагіна): лише
@@ -165,7 +165,7 @@ std::string join_dock_tabs(const std::vector<std::string> &tabs);
 // Назва доку OBS для окремого розділу — стала: за нею OBS пам'ятає місце доку.
 std::string dock_id(const std::string &tab);
 // /api/obs/dock/enter?code=…&bg=%23rrggbb… — невалідні кольори просто не йдуть.
-// only — один розділ без навігації (окремий док); hidden — вкладки, сховані в основному пульті.
+// only — один розділ без навігації (окремий док); hidden — вкладки, сховані в основному доці.
 std::string dock_enter_path(const std::string &code, const DockTheme &theme, const std::string &only = "",
 			    const std::vector<std::string> &hidden = {});
 
