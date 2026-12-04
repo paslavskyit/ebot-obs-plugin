@@ -100,7 +100,7 @@ int main()
 	assert(reconnect_delay_ms(30, 2.0) == RECONNECT_MAX_MS);
 	assert(reconnect_delay_ms(-3, 1.0) == RECONNECT_FIRST_MS);
 
-	// Пульт: повтор коду 5 → 10 → … → 60 с, а не двічі на секунду; 429 — без автоповтору.
+	// Док: повтор коду 5 → 10 → … → 60 с, а не двічі на секунду; 429 — без автоповтору.
 	assert(dock_retry_delay_ms(0) == DOCK_RETRY_FIRST_MS);
 	assert(dock_retry_delay_ms(1) == 2 * DOCK_RETRY_FIRST_MS);
 	assert(dock_retry_delay_ms(10) == DOCK_RETRY_MAX_MS);
@@ -142,7 +142,7 @@ int main()
 	assert(!is_safe_verify_url("file:///C:/Windows/system32/calc.exe"));
 	assert(!is_safe_verify_url("http://ebot.live/"));
 
-	// Пульт у доці: адреса входу з кольорами теми OBS (сервер приймає лише #rrggbb).
+	// Док: адреса входу з кольорами теми OBS (сервер приймає лише #rrggbb).
 	assert(hex_color(30, 31, 36) == "#1e1f24");
 	assert(hex_color(-5, 300, 255) == "#00ffff");
 	DockTheme theme{"#1e1f24", "#26282e", "#d6d8dc", "#9aa0a8", "#33363e", "#3d68d8"};
@@ -158,7 +158,7 @@ int main()
 	sized.font_px = 99; // поза межами — сторінка лишає свій розмір
 	assert(dock_enter_path("c", sized) == "/api/obs/dock/enter?code=c&bg=%23000000");
 
-	// Плагін 0.6: сховані вкладки пульта й окремі доки. В адресу йдуть лише назви
+	// Плагін 0.6: сховані вкладки доку й окремі доки. В адресу йдуть лише назви
 	// вкладок сторінки /dock (дзеркало OBS_DOCK_TAB_IDS сервера) — решту він відкине.
 	assert(DOCK_TABS.size() == 7);
 	assert(is_dock_tab("music") && is_dock_tab("chat") && !is_dock_tab("admin") && !is_dock_tab(""));
@@ -173,7 +173,7 @@ int main()
 	assert(dock_enter_path("c", DockTheme{}, "admin") == "/api/obs/dock/enter?code=c");
 	assert(dock_enter_path("c", DockTheme{}, "", {"viewers", "nope", "raid"}) ==
 	       "/api/obs/dock/enter?code=c&hide=viewers%2Craid");
-	// Окремий док показує один розділ: сховані вкладки основного пульта його не стосуються.
+	// Окремий док показує один розділ: сховані вкладки основного доку його не стосуються.
 	assert(dock_enter_path("c", DockTheme{}, "music", {"music"}) == "/api/obs/dock/enter?code=c&only=music");
 
 	// Заокруглення камери: px з сервера — у межах, сміття — 0.
