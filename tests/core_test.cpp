@@ -160,8 +160,10 @@ int main()
 
 	// Плагін 0.6: сховані вкладки пульта й окремі доки. В адресу йдуть лише назви
 	// вкладок сторінки /dock (дзеркало OBS_DOCK_TAB_IDS сервера) — решту він відкине.
-	assert(DOCK_TABS.size() == 6);
-	assert(is_dock_tab("music") && !is_dock_tab("admin") && !is_dock_tab(""));
+	assert(DOCK_TABS.size() == 7);
+	assert(is_dock_tab("music") && is_dock_tab("chat") && !is_dock_tab("admin") && !is_dock_tab(""));
+	// «Чат» (04.12.2026) — одразу після «Подій», як на сторінці /dock.
+	assert(parse_dock_tabs("music,chat,events") == (std::vector<std::string>{"events", "chat", "music"}));
 	assert(parse_dock_tabs("raid,nope,music,raid, ") == (std::vector<std::string>{"music", "raid"}));
 	assert(parse_dock_tabs("").empty());
 	assert(join_dock_tabs({"music", "raid"}) == "music,raid");

@@ -156,7 +156,7 @@ constexpr int DOCK_FONT_PX_MAX = 32;
 std::string hex_color(int r, int g, int b);
 // Вкладки сторінки пульта. Дзеркало: OBS_DOCK_TAB_IDS (constants) і TABS сторінки /dock
 // основного репо — сервер пропускає в адресу пульта лише ці назви.
-inline const std::vector<std::string> DOCK_TABS = {"broadcast", "events", "music", "redeems", "viewers", "raid"};
+inline const std::vector<std::string> DOCK_TABS = {"broadcast", "events", "chat", "music", "redeems", "viewers", "raid"};
 bool is_dock_tab(const std::string &id);
 // Список вкладок рядком «music,raid» (так він лежить у налаштуваннях плагіна): лише
 // відомі назви, без повторів, у порядку DOCK_TABS.
