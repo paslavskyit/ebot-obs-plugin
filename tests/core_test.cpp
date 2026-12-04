@@ -226,6 +226,13 @@ int main()
 	debounce.clear();
 	assert(debounce.due(11.0).empty());
 
+	// Відбитки ключів виходів: дубль зливається (активний виграє), порожні відкидаються, активні першими.
+	assert(stream_targets_json({}) == "{\"targets\":[]}");
+	assert(stream_targets_json({{false, "aa"}, {true, ""}, {true, "bb"}, {true, "aa"}}) ==
+	       "{\"targets\":[{\"active\":true,\"key_sha256\":\"aa\"},{\"active\":true,\"key_sha256\":\"bb\"}]}");
+	assert(stream_targets_json({{false, "aa"}, {true, "bb"}}) ==
+	       "{\"targets\":[{\"active\":true,\"key_sha256\":\"bb\"},{\"active\":false,\"key_sha256\":\"aa\"}]}");
+
 	std::puts("core_test: ok");
 	return 0;
 }

@@ -159,6 +159,29 @@ bool is_safe_token(const std::string &token)
 	});
 }
 
+std::string stream_targets_json(const std::vector<std::pair<bool, std::string>> &entries)
+{
+	std::vector<std::pair<bool, std::string>> merged;
+	for (const auto &[active, hash] : entries) {
+		if (hash.empty())
+			continue;
+		auto same = std::find_if(merged.begin(), merged.end(), [&](const auto &m) { return m.second == hash; });
+		if (same == merged.end())
+			merged.emplace_back(active, hash);
+		else
+			same->first = same->first || active;
+	}
+	std::stable_partition(merged.begin(), merged.end(), [](const auto &m) { return m.first; });
+	std::string out = "{\"targets\":[";
+	for (size_t i = 0; i < merged.size(); ++i) {
+		if (i)
+			out += ',';
+		out += std::string("{\"active\":") + (merged[i].first ? "true" : "false") +
+		       ",\"key_sha256\":" + json_quote(merged[i].second) + "}";
+	}
+	return out + "]}";
+}
+
 std::string json_quote(const std::string &text)
 {
 	std::string out = "\"";
