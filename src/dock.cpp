@@ -13,6 +13,7 @@
 #include <obs-frontend-api.h>
 #include <obs-module.h>
 #include <plugin-support.h>
+#include <util/config-file.h>
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
@@ -29,6 +30,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMetaObject>
+#include <QSysInfo>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
@@ -62,6 +64,7 @@ struct Panel {
 	bool failed = false;   // код не отримали — спробуємо, щойно релей підключиться
 	int retry_attempt = 0; // невдалі автоповтори коду поспіль
 	qint64 retry_at = 0;   // не раніше (мс, QDateTime); 0 — без автоповтору (429)
+	std::string logged;    // останній стан доку в лозі: пишемо лише зміну
 };
 
 // QCef живе весь час роботи OBS; віджети браузера — діти доків.
@@ -286,12 +289,50 @@ static QDockWidget *dock_of(QWidget *widget)
 	return nullptr;
 }
 
+static DockView view_of(const Panel &panel)
+{
+	DockView view;
+	QDockWidget *dock = dock_of(panel.root);
+	if (!dock)
+		return view;
+	view.exists = true;
+	view.hidden = dock->isHidden();
+	view.floating = dock->isFloating();
+	view.on_screen = panel.root->isVisible();
+	view.width = dock->width();
+	view.height = dock->height();
+	view.no_browser = g_no_browser;
+	view.loaded = panel.loaded;
+	view.failed = panel.failed;
+	view.retry_attempt = panel.retry_attempt;
+	return view;
+}
+
+static std::string panel_name(const Panel &panel)
+{
+	return panel.only.empty() ? std::string("ebot-dock") : dock_id(panel.only);
+}
+
+// Сховали чи від'єднали док — рядок у журнал OBS (лише зміна): з журналу видно, коли
+// й чому док зник, а не лише «зник» зі слів стримера (05.12.2026).
+static void log_dock_change(Panel &panel)
+{
+	DockView view = view_of(panel);
+	std::string now = !view.exists ? "missing" : std::string(view.hidden ? "hidden" : "shown") +
+							     (view.floating ? ", floating" : ", docked");
+	if (now == panel.logged)
+		return;
+	obs_log(LOG_INFO, "dock %s: %s", panel_name(panel).c_str(), now.c_str());
+	panel.logged = now;
+}
+
 // Таймер веде кожен док однаково: відкрити, коли канал прив'язано й док на екрані,
 // повторити після збою, закрити після «Від'єднати».
 static void drive_panel(Panel &panel, bool linked, LinkState state)
 {
 	if (!panel.root)
 		return;
+	log_dock_change(panel);
 	bool extra = !panel.only.empty();
 	QDockWidget *dock = extra ? dock_of(panel.root) : nullptr;
 	// Окремий док закрили хрестиком OBS — браузера не тримаємо. Відкриють знову
@@ -584,19 +625,41 @@ static const char *state_name(LinkState state)
 	}
 }
 
-// Для підтримки: версії, стан, причина останнього збою. Без токена й кодів.
+static std::string or_dash(const std::string &value)
+{
+	return value.empty() ? std::string("-") : value;
+}
+
+// Для підтримки: версії, стан, налаштування доку й теми, стан кожного доку. Без токена й кодів.
 static std::string diagnostics_text()
 {
 	RelayDiagnostics d = relay().diagnostics();
-	std::string text = std::string("eBot OBS plugin ") + PLUGIN_VERSION + "\nOBS " + obs_get_version_string() +
-			   "\nServer: " + server_base() + "\nChannel: " + (channel_name().empty() ? "-" : channel_name()) +
-			   "\nState: " + state_name(d.state) + "\nLast error: ";
+	config_t *user = obs_frontend_get_user_config();
+	const char *obs_theme = user ? config_get_string(user, "Appearance", "Theme") : nullptr;
+	bool docks_locked = user && config_get_bool(user, "BasicWindow", "DocksLocked");
+	PairStatus pair = pair_status();
+	DockTheme theme = current_theme();
+
+	const char *locale = obs_get_locale();
+	std::string text = std::string("eBot OBS plugin ") + PLUGIN_VERSION;
+	text += "\nOBS " + std::string(obs_get_version_string()) + ", Qt " + qVersion() + ", obs-browser qcef " +
+		std::to_string(obs_browser_qcef_version());
+	text += "\nSystem: " + QSysInfo::prettyProductName().toStdString() + ", locale " + or_dash(locale ? locale : "");
+	text += "\nServer: " + server_base() + "\nChannel: " + or_dash(channel_name());
+	text += "\nState: " + std::string(state_name(d.state)) + "\nLast error: ";
 	text += d.last_error.empty() ? "-" : d.last_error + " (" + std::to_string(d.error_age_sec) + " s ago)";
-	text += "\nDock: ";
-	text += g_no_browser ? "no obs-browser"
-			     : (g_main.failed ? "handoff failed" : (g_main.loaded ? "loaded" : "idle"));
-	text += "\nHidden tabs: " + (g_prefs.hidden.empty() ? std::string("-") : join_dock_tabs(g_prefs.hidden));
-	text += "\nOwn docks: " + (g_prefs.docks.empty() ? std::string("-") : join_dock_tabs(g_prefs.docks));
+	text += "\nPairing: " + std::string(pair.active ? "waiting for confirmation" : "-");
+	if (!pair.error.empty())
+		text += ", error: " + pair.error;
+	text += "\nUpdate: " + std::string(update_url().empty() ? "no newer version found" : "newer version available");
+	text += "\nOBS theme: " + or_dash(obs_theme ? obs_theme : "") + ", docks locked: " + (docks_locked ? "yes" : "no");
+	text += "\nDock colors: bg " + theme.bg + " panel " + theme.panel + " fg " + theme.fg + " muted " + theme.muted +
+		" border " + theme.border + " accent " + theme.accent + ", font " + std::to_string(theme.font_px) + " px";
+	text += "\nHidden tabs: " + or_dash(join_dock_tabs(g_prefs.hidden));
+	text += "\nOwn docks: " + or_dash(join_dock_tabs(g_prefs.docks));
+	text += "\nDock ebot-dock: " + dock_view_text(view_of(g_main));
+	for (const auto &entry : g_extra)
+		text += "\nDock " + dock_id(entry.first) + ": " + dock_view_text(view_of(entry.second));
 	return text + "\n";
 }
 
@@ -867,6 +930,17 @@ void create_dock()
 void dock_frontend_ready()
 {
 	g_frontend_ready = true; // таймер дока сам відкриє доки, якщо канал прив'язано
+	// OBS розставляє доки (restoreState) ще до FINISHED_LOADING і ховає від'єднаний док,
+	// збережений схованим: окремий док пропадав після перезапуску, і стример знову тиснув
+	// «⋯ → Окремий док» (05.12.2026). Список «Окремий док» головніший: ✕ ховає до перезапуску,
+	// прибрати док назовсім — зняти галочку в меню.
+	for (auto &entry : g_extra) {
+		QDockWidget *dock = dock_of(entry.second.root);
+		if (!dock || !dock->isHidden())
+			continue;
+		obs_log(LOG_INFO, "dock %s was restored hidden by OBS: showing it", dock_id(entry.first).c_str());
+		dock->setVisible(true);
+	}
 }
 
 void dock_theme_changed()

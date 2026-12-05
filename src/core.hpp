@@ -168,6 +168,21 @@ std::vector<std::string> parse_dock_tabs(const std::string &csv);
 std::string join_dock_tabs(const std::vector<std::string> &tabs);
 // Назва доку OBS для окремого розділу — стала: за нею OBS пам'ятає місце доку.
 std::string dock_id(const std::string &tab);
+
+// Стан одного доку для «Скопіювати діагностику»: що бачить OBS і що робить сторінка.
+struct DockView {
+	bool exists = false;    // OBS знає такий док
+	bool hidden = false;    // закрито ✕ або OBS відновив його схованим
+	bool floating = false;  // від'єднаний окремим вікном
+	bool on_screen = false; // справді видно (не вкладка позаду іншої)
+	int width = 0, height = 0;
+	bool no_browser = false; // OBS без obs-browser
+	bool loaded = false;     // сторінку відкрито
+	bool failed = false;     // код не отримали
+	int retry_attempt = 0;
+};
+// «shown, floating 420x600, loaded» / «hidden, docked, idle» / «missing».
+std::string dock_view_text(const DockView &view);
 // /api/obs/dock/enter?code=…&bg=%23rrggbb… — невалідні кольори просто не йдуть.
 // only — один розділ без навігації (окремий док); hidden — вкладки, сховані в основному доці.
 std::string dock_enter_path(const std::string &code, const DockTheme &theme, const std::string &only = "",

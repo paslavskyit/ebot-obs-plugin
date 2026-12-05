@@ -152,6 +152,25 @@ int main()
 	DockTheme partial{"#000000", "red;}", "", "#ABCDEF", "#12345", "#123456"};
 	assert(dock_enter_path("c", partial) == "/api/obs/dock/enter?code=c&bg=%23000000&muted=%23ABCDEF&accent=%23123456");
 	assert(dock_enter_path("a b&c", DockTheme{}) == "/api/obs/dock/enter?code=a%20b%26c");
+
+	// Діагностика доку: стан OBS і сторінки одним рядком.
+	assert(dock_view_text(DockView{}) == "missing");
+	DockView view;
+	view.exists = true;
+	view.hidden = true;
+	view.floating = true;
+	view.width = 420;
+	view.height = 600;
+	assert(dock_view_text(view) == "hidden, floating 420x600, idle");
+	view.hidden = false;
+	view.floating = false;
+	view.on_screen = true;
+	view.loaded = true;
+	assert(dock_view_text(view) == "shown, docked 420x600, loaded");
+	view.on_screen = false;
+	view.failed = true;
+	view.retry_attempt = 2;
+	assert(dock_view_text(view) == "behind another tab, docked 420x600, handoff failed (retry 2)");
 	DockTheme sized{"#000000", "", "", "", "", ""};
 	sized.font_px = 13;
 	assert(dock_enter_path("c", sized) == "/api/obs/dock/enter?code=c&bg=%23000000&fs=13");
