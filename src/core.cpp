@@ -362,6 +362,21 @@ std::string dock_id(const std::string &tab)
 	return "ebot-dock-" + tab;
 }
 
+std::string dock_view_text(const DockView &view)
+{
+	if (!view.exists)
+		return "missing";
+	std::string text = view.hidden ? "hidden" : (view.on_screen ? "shown" : "behind another tab");
+	text += view.floating ? ", floating" : ", docked";
+	if (view.width > 0 && view.height > 0)
+		text += " " + std::to_string(view.width) + "x" + std::to_string(view.height);
+	if (view.no_browser)
+		return text + ", no obs-browser";
+	if (view.failed)
+		return text + ", handoff failed (retry " + std::to_string(view.retry_attempt) + ")";
+	return text + (view.loaded ? ", loaded" : ", idle");
+}
+
 std::string dock_enter_path(const std::string &code, const DockTheme &theme, const std::string &only,
 			    const std::vector<std::string> &hidden)
 {
