@@ -8,6 +8,7 @@
 #include "config.hpp"
 #include "core.hpp"
 #include "http.hpp"
+#include "live_rects.hpp"
 #include "pairing.hpp"
 #include "relay_client.hpp"
 #include <obs-frontend-api.h>
@@ -913,6 +914,7 @@ void create_dock()
 
 	auto *timer = new QTimer(root);
 	QObject::connect(timer, &QTimer::timeout, root, refresh);
+	QObject::connect(timer, &QTimer::timeout, root, [] { live_rects_refresh(); });
 	refresh(); // без цього на старті на мить блимали всі кнопки разом
 	timer->start(500);
 

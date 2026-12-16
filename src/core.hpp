@@ -233,4 +233,53 @@ private:
 	std::map<Key, double> deadlines_;
 };
 
+// Рамка оверлея наживо (0.8): де джерела сцени стоять у пікселях сторінки оверлея. Сервер
+// рахує те саме з обв'язки obs-websocket (services/obs_webcam_fit.py основного репо) — ті
+// самі правила: видима частина, без повернутих елементів, верхній шар перемагає.
+constexpr double LIVE_ROTATION_EPSILON = 0.01; // дзеркало OBS_FIT_ROTATION_EPSILON
+constexpr int LIVE_MAX_DEPTH = 4;              // дзеркало OBS_FIT_MAX_DEPTH
+// Дзеркало OBS_WEBCAM_INPUT_KINDS: єдиний такий вхід OBS — «камера каналу».
+inline const std::set<std::string> LIVE_WEBCAM_KINDS = {"dshow_input", "av_capture_input", "v4l2_input"};
+// Без змін повторюємо раз на секунду: перезавантажена сторінка інакше не знала б нічого.
+// Без оверлея в сцені сцену теж обходимо раз на секунду, а не щокадру.
+constexpr double LIVE_REPEAT_SEC = 1.0;
+// Подія сторінки оверлея; слухає widgets/Overlays/overlay.html основного репо.
+constexpr const char *LIVE_EVENT = "ebotSources";
+
+struct RectD {
+	double x = 0, y = 0, w = 0, h = 0;
+	bool empty() const { return !(w > 0 && h > 0); }
+};
+RectD intersect(const RectD &a, const RectD &b); // не перетинаються — порожній
+
+// Піксель джерела → координата сцени, де воно лежить: a + b * піксель (b < 0 — віддзеркалено).
+struct ItemMap {
+	double ax = 0, bx = 1, ay = 0, by = 1;
+	RectD visible; // що з елемента видно, у координатах тієї сцени
+	RectD apply(const RectD &r) const;
+	RectD invert(const RectD &r) const; // нульовий масштаб — порожній
+	ItemMap then(const ItemMap &outer) const; // елемент у групі чи вкладеній сцені → полотно
+};
+
+// Елемент сцени (без повороту), як його віддає libobs.
+struct ItemGeometry {
+	double tx = 0, ty = 0, sx = 1, sy = 1;       // draw_transform: зсув і масштаб
+	int width = 0, height = 0;                   // розмір джерела
+	int left = 0, top = 0, right = 0, bottom = 0; // обрізка стримера, px джерела
+	bool crop_to_bounds = false;                 // «Обрізати за рамкою»
+	double box_w = 0, box_h = 0;                 // рамка елемента, px сцени
+	int align_x = 0, align_y = 0;                // вирівнювання в рамці: -1 початок, 0 центр, 1 кінець
+};
+ItemMap item_map(const ItemGeometry &g);
+
+// Наша сторінка оверлея: хост сервера плагіна і шлях /widget/overlays/….
+bool is_overlay_url(const std::string &url, const std::string &own_host);
+// Відбиток назви джерела (FNV-1a, 32 біти, hex). Подію сторінки бачать і чужі вставки
+// всередині неї, тож назв не шлемо. Дзеркало: services/frame_fit.py:source_key.
+std::string source_key(const std::string &name);
+// {"w":1920,"h":1080,"cam":"<відбиток>","rects":{"<відбиток>":[x,y,w,h]}} — пікселі сторінки
+// оверлея. cam — єдина вебка OBS; порожньо, якщо камер нема або кілька.
+std::string live_rects_json(const ItemMap &overlay, double width, double height, const std::string &cam,
+			    const std::map<std::string, RectD> &rects);
+
 } // namespace ebot

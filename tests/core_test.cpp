@@ -252,6 +252,59 @@ int main()
 	assert(stream_targets_json({{false, "aa"}, {true, "bb"}}) ==
 	       "{\"targets\":[{\"active\":true,\"key_sha256\":\"bb\"},{\"active\":false,\"key_sha256\":\"aa\"}]}");
 
+	// Рамка наживо: числа пораховано серверним кодом (services/obs_webcam_fit.py:item_map).
+	auto near = [](double a, double b) { return std::fabs(a - b) < 0.001; };
+	auto is_rect = [&](const RectD &r, double x, double y, double w, double h) {
+		return near(r.x, x) && near(r.y, y) && near(r.w, w) && near(r.h, h);
+	};
+	ItemGeometry geo;
+	geo.width = 1920;
+	geo.height = 1080;
+	geo.tx = 1280, geo.ty = 700, geo.sx = geo.sy = 0.25, geo.left = geo.right = 240;
+	ItemMap item = item_map(geo); // обрізана з боків
+	assert(near(item.ax, 1220) && is_rect(item.visible, 1280, 700, 360, 270));
+	geo.tx = 1800, geo.ty = 40, geo.sx = -0.5, geo.sy = 0.5, geo.left = 100, geo.right = 0;
+	item = item_map(geo); // віддзеркалена
+	assert(near(item.ax, 1850) && is_rect(item.visible, 890, 40, 910, 540));
+	geo.left = 0, geo.crop_to_bounds = true;
+	geo.tx = 1400, geo.ty = 600, geo.sx = geo.sy = 400.0 / 1080, geo.box_w = geo.box_h = 400;
+	item = item_map(geo); // «Обрізати за рамкою», по центру
+	assert(near(item.ax, 1244.4444) && is_rect(item.visible, 1400, 600, 400, 400));
+	geo.tx = 400.3333, geo.ty = 50, geo.sx = -300.0 / 1080, geo.sy = 300.0 / 1080, geo.box_w = geo.box_h = 300;
+	geo.align_x = 1;
+	item = item_map(geo); // праворуч і віддзеркалена
+	assert(near(item.ax, 400.3333) && is_rect(item.visible, 100.3333, 50, 300, 300));
+	geo.tx = 10, geo.ty = 20, geo.sx = geo.sy = 0.5, geo.top = 80, geo.box_w = 960, geo.box_h = 270;
+	geo.align_x = 0, geo.align_y = 1;
+	item = item_map(geo); // за шириною, зайве зрізано зверху
+	assert(near(item.ay, -250) && is_rect(item.visible, 10, 20, 960, 270));
+
+	// Камера в групі, що вдвічі менша і ріже її край; оверлей 1920×1080 на полотні 1280×720.
+	ItemMap cam_in_group, group, page;
+	cam_in_group.visible = {100, 100, 400, 300};
+	group.ax = 600, group.bx = group.by = 0.5, group.ay = 200, group.visible = {600, 200, 200, 400};
+	RectD on_canvas = cam_in_group.then(group).visible;
+	assert(is_rect(on_canvas, 650, 250, 150, 150));
+	page.bx = page.by = 2.0 / 3, page.visible = {0, 0, 1280, 720};
+	assert(is_rect(page.invert(on_canvas), 975, 375, 225, 225));
+	assert(live_rects_json(page, 1920, 1080, "0badcafe", {{"Камера", on_canvas}, {"Порожня", {}}}) ==
+	       "{\"w\":1920,\"h\":1080,\"cam\":\"0badcafe\",\"rects\":{\"15f3ccdd\":[975,375,225,225]}}");
+	assert(live_rects_json(page, 1920, 1080, "", {{"a", {-0.5, 1.0 / 3, 2, 2}}}) ==
+	       "{\"w\":1920,\"h\":1080,\"cam\":\"\",\"rects\":{\"e40c292c\":[-0.75,0.50,3,3]}}");
+	page.bx = 0; // стиснута в нуль сторінка — рахувати нема в чому
+	assert(live_rects_json(page, 1920, 1080, "", {{"a", {0, 0, 2, 2}}}).find("[") == std::string::npos);
+
+	// Відбиток назви — той самий, що services/frame_fit.py:source_key.
+	assert(source_key("") == "811c9dc5");
+	assert(source_key("Камера") == "15f3ccdd");
+
+	assert(is_overlay_url("https://api.ebot.live/widget/overlays/abc?token=t", "api.ebot.live"));
+	assert(is_overlay_url("https://API.ebot.live/widget/Overlays/overlay.html?layout=abc", "api.ebot.live"));
+	assert(!is_overlay_url("https://api.ebot.live/widget/chat?token=t", "api.ebot.live"));
+	assert(!is_overlay_url("https://evil.example/widget/overlays/abc", "api.ebot.live"));
+	assert(!is_overlay_url("https://api.ebot.live", "api.ebot.live"));
+	assert(!is_overlay_url("https://evil.example/widget/overlays/abc", ""));
+
 	std::puts("core_test: ok");
 	return 0;
 }
