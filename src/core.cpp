@@ -2,7 +2,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <sstream>
 #include <vector>
 
@@ -421,6 +423,139 @@ MicLevel MicPeaks::read(const std::string &input, double now) const
 		++level.samples;
 	}
 	return level;
+}
+
+RectD intersect(const RectD &a, const RectD &b)
+{
+	double x1 = std::max(a.x, b.x), y1 = std::max(a.y, b.y);
+	double x2 = std::min(a.x + a.w, b.x + b.w), y2 = std::min(a.y + a.h, b.y + b.h);
+	if (!(x2 > x1 && y2 > y1))
+		return {};
+	return {x1, y1, x2 - x1, y2 - y1};
+}
+
+static RectD map_rect(double ax, double bx, double ay, double by, const RectD &r)
+{
+	double x1 = ax + bx * r.x, x2 = ax + bx * (r.x + r.w);
+	double y1 = ay + by * r.y, y2 = ay + by * (r.y + r.h);
+	return {std::min(x1, x2), std::min(y1, y2), std::fabs(x2 - x1), std::fabs(y2 - y1)};
+}
+
+RectD ItemMap::apply(const RectD &r) const
+{
+	return map_rect(ax, bx, ay, by, r);
+}
+
+RectD ItemMap::invert(const RectD &r) const
+{
+	if (bx == 0 || by == 0)
+		return {};
+	return map_rect(-ax / bx, 1 / bx, -ay / by, 1 / by, r);
+}
+
+ItemMap ItemMap::then(const ItemMap &outer) const
+{
+	ItemMap out;
+	out.ax = outer.ax + outer.bx * ax;
+	out.bx = outer.bx * bx;
+	out.ay = outer.ay + outer.by * ay;
+	out.by = outer.by * by;
+	out.visible = intersect(outer.apply(visible), outer.visible);
+	return out;
+}
+
+static int cropped(int size, int crop)
+{
+	return crop > size ? 2 : size - crop; // calc_cx() libobs: надмірна обрізка лишає 2 px
+}
+
+// «Обрізати за рамкою» (calculate_bounds_data libobs): скільки пікселів джерела зрізано з
+// початку й з кінця осі. У публічному API цих чисел нема.
+static std::pair<int, int> bounds_crop(int size, double scale, double box, int align)
+{
+	double over = size - box / std::fabs(scale);
+	if (!(over * std::fabs(scale) > 0.1))
+		return {0, 0};
+	double lead = align < 0 ? 0 : align > 0 ? over : over / 2;
+	double trail = over - lead;
+	if (scale < 0)
+		std::swap(lead, trail);
+	return {static_cast<int>(lead + 0.5), static_cast<int>(trail + 0.5)};
+}
+
+ItemMap item_map(const ItemGeometry &g)
+{
+	std::pair<int, int> bx{0, 0}, by{0, 0};
+	if (g.crop_to_bounds) {
+		bx = bounds_crop(cropped(g.width, g.left + g.right), g.sx, g.box_w, g.align_x);
+		by = bounds_crop(cropped(g.height, g.top + g.bottom), g.sy, g.box_h, g.align_y);
+	}
+	// Намальована текстура починається з пікселя джерела (обрізка + обрізка за рамкою).
+	double left = g.left + bx.first, top = g.top + by.first;
+	ItemMap m;
+	m.bx = g.sx;
+	m.by = g.sy;
+	m.ax = g.tx - left * g.sx;
+	m.ay = g.ty - top * g.sy;
+	m.visible = m.apply({left, top, double(cropped(g.width, g.left + g.right + bx.first + bx.second)),
+			     double(cropped(g.height, g.top + g.bottom + by.first + by.second))});
+	return m;
+}
+
+bool is_overlay_url(const std::string &url, const std::string &own_host)
+{
+	if (own_host.empty() || url_host(url) != own_host)
+		return false;
+	size_t path = url.find('/', url.find("://") + 3);
+	if (path == std::string::npos)
+		return false;
+	static const std::string prefix = "/widget/overlays/";
+	for (size_t i = 0; i < prefix.size(); i++) {
+		if (path + i >= url.size() || std::tolower(static_cast<unsigned char>(url[path + i])) != prefix[i])
+			return false;
+	}
+	return true;
+}
+
+std::string source_key(const std::string &name)
+{
+	uint32_t hash = 2166136261u;
+	for (unsigned char c : name)
+		hash = (hash ^ c) * 16777619u;
+	static const char *digits = "0123456789abcdef";
+	std::string out(8, '0');
+	for (int i = 7; i >= 0; i--, hash >>= 4)
+		out[i] = digits[hash & 15];
+	return out;
+}
+
+// Соті пікселя; без printf — десяткова кома локалі зламала б JSON.
+static std::string fixed2(double value)
+{
+	long long cents = std::llround(value * 100);
+	std::string out = cents < 0 ? "-" : "";
+	cents = std::llabs(cents);
+	out += std::to_string(cents / 100);
+	if (cents % 100)
+		out += "." + std::to_string(cents % 100 / 10) + std::to_string(cents % 10);
+	return out;
+}
+
+std::string live_rects_json(const ItemMap &overlay, double width, double height, const std::string &cam,
+			    const std::map<std::string, RectD> &rects)
+{
+	std::string out = "{\"w\":" + fixed2(width) + ",\"h\":" + fixed2(height) + ",\"cam\":\"" + cam +
+			  "\",\"rects\":{";
+	bool first = true;
+	for (const auto &[name, rect] : rects) {
+		RectD r = overlay.invert(rect);
+		if (r.empty())
+			continue;
+		out += (first ? "\"" : ",\"") + source_key(name) + "\":[" + fixed2(r.x) + "," + fixed2(r.y) + "," +
+		       fixed2(r.w) + "," + fixed2(r.h) + "]";
+		first = false;
+	}
+	return out + "}}";
 }
 
 } // namespace ebot

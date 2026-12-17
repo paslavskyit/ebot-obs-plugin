@@ -1,5 +1,6 @@
 #include "scene_watch.hpp"
 #include "core.hpp"
+#include "live_rects.hpp"
 #include "relay_client.hpp"
 #include <obs.hpp>
 #include <obs-frontend-api.h>
@@ -97,12 +98,22 @@ static bool remember_item(obs_scene_t *scene, obs_sceneitem_t *item, void *param
 	return true;
 }
 
-// Кожен кадр відео: відстояні правки — пушем (обрив релею їх просто відкидає).
+// Кожен кадр відео: відстояні правки — пушем (обрив релею їх просто відкидає), а де зараз
+// джерела — просто на сторінку оверлея, без сервера.
 static void on_tick(void *, float)
 {
-	for (const auto &[scene, source] : g_debounce.due(now_sec()))
+	double now = now_sec();
+	for (const auto &[scene, source] : g_debounce.due(now))
 		relay().push("{\"type\":\"item_transform\",\"scene\":" + json_quote(scene) +
 			     ",\"source\":" + json_quote(source) + "}");
+	OBSSourceAutoRelease program;
+	{
+		std::lock_guard<std::mutex> lock(g_mutex);
+		if (!g_watched.empty())
+			program = obs_weak_source_get_source(g_watched[0]);
+	}
+	if (program)
+		live_rects_tick(program, now);
 }
 
 void scene_watch_start()
@@ -171,6 +182,7 @@ void scene_watch_stop()
 	scene_watch_unbind();
 	obs_remove_tick_callback(on_tick, nullptr);
 	g_debounce.clear();
+	live_rects_stop();
 }
 
 } // namespace ebot
