@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "core.hpp"
+#include "lifetime.hpp"
 
 namespace ebot {
 enum class LinkState { NoToken, Connecting, Connected, Offline, Rejected, Replaced };
@@ -55,10 +56,14 @@ private:
 		std::deque<std::pair<long long, std::function<void()>>> jobs; // (час прийому, робота)
 	};
 
-	CloseKind serve(WsConnection &ws);
+	using Session = Lifetime::Id;
+	CloseKind serve(WsConnection &ws, int gen);
+	void invalidate_locked();
+	bool current_session(const Session &session);
+	void push_scene(const std::string &scene, const Session &session);
 	void writer(WsConnection &ws);
-	void handle(const std::string &raw, long long received_ms);
-	void enqueue(std::string frame);
+	void handle(const std::string &raw, long long received_ms, const Session &session);
+	void enqueue(std::string frame, const Session &session = {});
 	// Чекає ms або нового токена (переприв'язка не чекає кінця паузи).
 	void sleep_interruptible(int ms, int token_gen);
 	void log_handshake_failure(unsigned long http_status, unsigned long win_error);
@@ -66,14 +71,15 @@ private:
 	void post(JobQueue &queue, long long received_ms, std::function<void()> job);
 	void job_loop(JobQueue &queue);
 	void clear_jobs();
-	void start_backup(const std::string &id, const std::string &trigger, const std::string &kinds);
+	void start_backup(const std::string &id, const std::string &trigger, const std::string &kinds,
+			  const Session &session);
 
 	std::thread thread_;
 	std::atomic<bool> stop_{false};
 	std::atomic<LinkState> state_{LinkState::NoToken};
 	std::atomic<long long> last_rx_ms_{0};
-	bool live_ = false;              // writer працює, поки true (під mutex_)
-	std::mutex mutex_;               // token_, token_gen_, queue_, current_, last_scene_, live_, last_error_*
+	Lifetime session_;
+	std::mutex mutex_;               // token_, token_gen_, queue_, current_, last_scene_, session_, last_error_*
 	std::condition_variable cv_;
 	std::string token_;
 	int token_gen_ = 0;              // +1 на кожен set_token

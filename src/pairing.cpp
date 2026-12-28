@@ -9,7 +9,7 @@
 #include <obs-module.h>
 #include <plugin-support.h>
 #include <util/platform.h>
-#include <QCoreApplication>
+#include <QObject>
 #include <QDesktopServices>
 #include <QMetaObject>
 #include <QString>
@@ -18,23 +18,51 @@
 #include <atomic>
 #include <chrono>
 #include <mutex>
-#include <thread>
+#include <condition_variable>
 
 namespace ebot {
 
+static std::condition_variable g_cancel;
 static std::mutex g_mutex;
+static std::unique_ptr<QObject> g_callbacks;
+
 static PairStatus g_status;
 static std::string g_channel;
 static std::string g_update_url;
 static std::atomic<int> g_generation{0}; // «Скасувати» = новий номер, старий потік виходить
 
+BackgroundTasks &background_tasks()
+{
+	static BackgroundTasks tasks;
+	return tasks;
+}
+
+// Створюється з UI-потоку. Працівники передають сюди лише queued-виклики.
+// Знищення після join прибере навіть недоставлені події до вивантаження DLL.
+QObject *dock_callbacks()
+{
+	return g_callbacks.get();
+}
+
+void stop_background_tasks()
+{
+	pair_cancel();
+	http_abort_all();
+	background_tasks().close();
+	g_callbacks.reset();
+}
+
 // Браузер — з UI-потоку OBS через Qt: ShellExecuteW з робочого потоку без COM
 // і без права на передній план міг не відкрити вкладку або сховати її за OBS.
-static void open_in_browser(const std::string &url)
+static void open_in_browser(const std::string &url, int generation)
 {
 	QString target = QString::fromStdString(url);
 	QMetaObject::invokeMethod(
-		QCoreApplication::instance(), [target] { QDesktopServices::openUrl(QUrl(target)); },
+		dock_callbacks(),
+		[target, generation] {
+			if (generation == g_generation)
+				QDesktopServices::openUrl(QUrl(target));
+		},
 		Qt::QueuedConnection);
 }
 
@@ -74,16 +102,21 @@ static void run_pairing(int generation)
 	bool safe_url = is_safe_verify_url(verify_url);
 	set_status(generation, {obs_data_get_string(data, "user_code"), "", true, safe_url ? verify_url : ""});
 	if (safe_url && generation == g_generation)
-		open_in_browser(verify_url);
+		open_in_browser(verify_url, generation);
 
 	// Дедлайн за годинником, а не сумою пауз: без мережі кожен запит чекає ще
 	// свої 15 с, і «10 хвилин» розтягувались на півтори години.
 	auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(expires);
 	std::string poll_body = body_with("device_code", device_code);
 	while (std::chrono::steady_clock::now() < deadline && generation == g_generation) {
-		Sleep((DWORD)(interval * 1000));
-		if (generation != g_generation)
-			return;
+		{
+			std::unique_lock<std::mutex> lock(g_mutex);
+			if (g_cancel.wait_for(lock, std::chrono::seconds(interval),
+					      [generation] { return generation != g_generation; }))
+				return;
+		}
+		if (std::chrono::steady_clock::now() >= deadline)
+			break;
 		HttpResponse resp = http_request(server_base(), L"POST", "/api/obs/pair/poll", poll_body, 15000);
 		if (resp.status == 202 || resp.status == 0 || resp.status == 429)
 			continue; // ще чекаємо / мережа блимнула / забагато запитів — не «код протух»
@@ -96,27 +129,44 @@ static void run_pairing(int generation)
 		if (!is_safe_token(token))
 			break;
 		Saved saved{token, done ? obs_data_get_string(done, "channel") : ""};
-		save_config(saved);
-		set_channel_name(saved.channel);
-		relay().set_token(token);
-		set_status(generation, {"", "", false});
+		{
+			std::lock_guard<std::mutex> lock(g_mutex);
+			if (generation != g_generation)
+				return;
+			save_config(saved);
+			g_channel = saved.channel;
+			relay().set_token(token);
+			g_status = {};
+		}
 		obs_log(LOG_INFO, "paired with channel %s", saved.channel.c_str());
 		return;
 	}
 	set_status(generation, {"", obs_module_text("Pair.Expired"), false});
 }
 
+void start_background_tasks()
+{
+	g_callbacks = std::make_unique<QObject>();
+}
+
+static int reset_pairing(bool active)
+{
+	std::lock_guard<std::mutex> lock(g_mutex);
+	g_status = {"", "", active};
+	++g_generation;
+	g_cancel.notify_all();
+	return g_generation;
+}
+
 void pair_begin()
 {
-	int generation = ++g_generation;
-	set_status(generation, {"", "", true});
-	std::thread(run_pairing, generation).detach();
+	int generation = reset_pairing(true);
+	background_tasks().launch([generation] { run_pairing(generation); });
 }
 
 void pair_cancel()
 {
-	int generation = ++g_generation;
-	set_status(generation, {"", "", false});
+	reset_pairing(false);
 }
 
 PairStatus pair_status()
@@ -173,7 +223,7 @@ static bool installer_copy()
 // старт плагіна і таймер дока раз на добу — OBS часто працює днями.
 void check_update_async()
 {
-	std::thread([] {
+	background_tasks().launch([] {
 		HttpResponse resp = http_request("https://github.com", L"GET",
 						 "/paslavskyit/ebot-obs-plugin/releases/latest/download/latest.json", "",
 						 15000);
@@ -186,7 +236,7 @@ void check_update_async()
 			std::lock_guard<std::mutex> lock(g_mutex);
 			g_update_url = installer_copy() ? url : RELEASES_PAGE_URL;
 		}
-	}).detach();
+	});
 }
 
 } // namespace ebot

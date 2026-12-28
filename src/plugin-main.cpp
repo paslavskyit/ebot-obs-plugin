@@ -53,11 +53,12 @@ static void on_frontend(enum obs_frontend_event event, void *)
 		ebot::dock_theme_changed();
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
-		ebot::dock_shutdown();
 		// request_stop не блокує; на вихід obs-websocket уже не обслуговує нових
 		// запитів (SCRIPTING_SHUTDOWN раніше за EXIT), а запит, що йде, доробиться,
 		// поки UI ще обробляє події — join в obs_module_unload не зависне.
 		ebot::relay().request_stop();
+		ebot::stop_background_tasks();
+		ebot::dock_shutdown();
 		ebot::scene_watch_stop();
 		ebot::bridge_shutdown();
 		break;
@@ -78,6 +79,7 @@ void obs_module_post_load(void)
 {
 	ebot::bridge_init();
 	ebot::scene_watch_start();
+	ebot::start_background_tasks();
 	ebot::create_dock();
 	ebot::Saved saved = ebot::load_config();
 	ebot::set_channel_name(saved.channel);
@@ -90,7 +92,8 @@ void obs_module_post_load(void)
 void obs_module_unload(void)
 {
 	obs_frontend_remove_event_callback(on_frontend, nullptr);
-	ebot::pair_cancel();
+	ebot::relay().request_stop();
+	ebot::stop_background_tasks();
 	ebot::relay().stop();
 	ebot::scene_watch_stop();
 	ebot::bridge_shutdown();

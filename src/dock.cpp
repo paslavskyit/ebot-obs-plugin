@@ -47,7 +47,6 @@
 #include <algorithm>
 #include <map>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace ebot {
@@ -60,7 +59,7 @@ struct Panel {
 	QPointer<QVBoxLayout> layout; // сюди стає браузер
 	QPointer<QLabel> note;        // підказка: «Відкриваємо док…», збій, «не підключено»
 	QPointer<QCefWidget> browser;
-	int gen = 0;           // лише UI-потік
+	Lifetime request;           // лише UI-потік
 	bool loaded = false;   // док відкрито для поточного токена
 	bool failed = false;   // код не отримали — спробуємо, щойно релей підключиться
 	int retry_attempt = 0; // невдалі автоповтори коду поспіль
@@ -212,7 +211,7 @@ static void load_panel(Panel &panel, bool manual = true)
 {
 	if (!panel.root || !panel.layout || !ensure_cef())
 		return;
-	int gen = ++panel.gen;
+	auto gen = panel.request.begin();
 	std::string only = panel.only;
 	std::vector<std::string> hidden = g_prefs.hidden;
 	DockTheme theme = current_theme(); // палітра — лише з UI-потоку
@@ -221,15 +220,15 @@ static void load_panel(Panel &panel, bool manual = true)
 	if (manual)
 		panel.retry_attempt = 0;
 	show_note(panel, t("Dock.Opening"));
-	std::thread([gen, only, hidden, theme] {
+	background_tasks().launch([gen, only, hidden, theme] {
 		unsigned long status = 0;
 		std::string code = dock_handoff_code(status);
 		QMetaObject::invokeMethod(
-			QCoreApplication::instance(),
+			dock_callbacks(),
 			[gen, only, hidden, theme, code, status] {
 				// Окремий док за цей час могли прибрати — шукаємо док заново.
 				Panel *target = panel_for(only);
-				if (!target || gen != target->gen || !g_cef || !target->root || !target->layout)
+				if (!target || !target->request.accepts(gen) || !g_cef || !target->root || !target->layout)
 					return;
 				if (code.empty()) {
 					// Повтор — з паузою 5 → 60 с, а після 429 лише вручну:
@@ -253,7 +252,7 @@ static void load_panel(Panel &panel, bool manual = true)
 				open_url(*target, server_base() + dock_enter_path(code, theme, only, hidden));
 			},
 			Qt::QueuedConnection);
-	}).detach();
+	});
 }
 
 // «Від'єднати» — док закривається і його сесія стирається з цього сховища.
@@ -261,7 +260,7 @@ static void unload_panel(Panel &panel)
 {
 	panel.loaded = false;
 	panel.failed = false;
-	++panel.gen;
+	panel.request.end();
 	if (panel.browser)
 		panel.browser->setURL("about:blank");
 	if (g_cookies)
@@ -272,7 +271,7 @@ static void unload_panel(Panel &panel)
 // Браузер доку знищується: вихід з OBS, окремий док прибрали чи закрили хрестиком.
 static void close_browser(Panel &panel)
 {
-	++panel.gen;
+	panel.request.end();
 	panel.loaded = false;
 	panel.failed = false;
 	if (!panel.browser)
@@ -886,7 +885,7 @@ void create_dock()
 	QObject::connect(diag_action, &QAction::triggered, [] {
 		QGuiApplication::clipboard()->setText(QString::fromStdString(diagnostics_text()));
 		show_note(g_main, t("Dock.DiagnosticsCopied"));
-		QTimer::singleShot(3000, [] {
+		QTimer::singleShot(3000, dock_callbacks(), [] {
 			if (g_main.note && g_main.note->text() == t("Dock.DiagnosticsCopied").toHtmlEscaped())
 				show_note(g_main, "");
 		});

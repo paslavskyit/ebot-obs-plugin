@@ -1,5 +1,8 @@
 // Чиста частина плагіна — без OBS і без Windows. Ганяється в CI на ubuntu.
 #include "core.hpp"
+#include "lifetime.hpp"
+#include <future>
+#include <map>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -7,8 +10,65 @@
 
 using namespace ebot;
 
+static void test_lifetimes()
+{
+	// Стара помилка після успішного повторного відкриття «Чат».
+	std::map<std::string, Lifetime> panels;
+	auto stale = panels["chat"].begin();
+	panels.erase("chat");
+	auto fresh = panels["chat"].begin();
+	assert(panels["chat"].accepts(fresh));
+	assert(!panels["chat"].accepts(stale));
+	panels["chat"].begin();
+	assert(!panels["chat"].accepts(fresh));
+
+	// Поки перша дія зайняла потік, сокет закрився. Після 4002 немає
+	// наступного з'єднання, після звичайного обриву — уже нове.
+	for (bool reconnect : {false, true}) {
+		Lifetime connection;
+		auto session = connection.begin();
+		std::promise<void> started, release;
+		std::atomic<int> replies{0}, actions{0};
+		BackgroundTasks tasks;
+		tasks.launch([&] {
+			started.set_value();
+			release.get_future().wait();
+			if (connection.accepts(session))
+				++replies;
+			if (connection.accepts(session))
+				++actions;
+		});
+		started.get_future().wait();
+		connection.end();
+		assert(!connection.active());
+		if (reconnect) {
+			auto next = connection.begin();
+			assert(connection.accepts(next));
+		}
+		release.set_value();
+		tasks.close();
+		assert(!actions && !replies);
+	}
+
+	BackgroundTasks tasks;
+	std::promise<void> cancel;
+	auto gate = cancel.get_future().share();
+	std::atomic<int> finished{0};
+	for (int i = 0; i < 5; ++i)
+		tasks.launch([&] {
+			gate.wait();
+			++finished;
+		});
+	cancel.set_value();
+	tasks.close();
+	tasks.launch([&] { ++finished; });
+	tasks.close();
+	assert(finished == 5);
+}
+
 int main()
 {
+	test_lifetimes();
 	assert(OBS_CALL_ALLOWED_REQUESTS.size() == 19);
 	assert(is_allowed_request("GetStreamStatus"));
 	assert(is_allowed_request("GetVideoSettings"));

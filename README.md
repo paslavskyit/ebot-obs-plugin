@@ -122,7 +122,7 @@ OBS — теж. Без obs-browser док лишається як у 0.1 (ста
 ## Розробка
 
 - Збірка — лише в CI (`.github/workflows/windows.yml`, шаблон `obs-plugintemplate`).
-- Чиста частина тестується без OBS: `g++ -std=c++17 -Isrc tests/core_test.cpp src/core.cpp -o core_test && ./core_test`.
+- Чиста частина тестується без OBS: `g++ -std=c++17 -pthread -Isrc tests/core_test.cpp src/core.cpp -o core_test && ./core_test`.
 - Локальний сервер: задайте `EBOT_SERVER=http://localhost:8000` перед запуском OBS.
 - Реліз: версія в `buildspec.json`, потім тег `vX.Y.Z` — CI викладе інсталятор, zip і `latest.json`.
 

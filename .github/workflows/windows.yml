@@ -60,4 +60,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: g++ -std=c++17 -Wall -Isrc tests/core_test.cpp src/core.cpp -o core_test && ./core_test
+      - run: g++ -std=c++17 -pthread -Wall -Isrc tests/core_test.cpp src/core.cpp -o core_test && ./core_test
