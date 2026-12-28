@@ -39,13 +39,28 @@ void RelayClient::start()
 	thread_ = std::thread([this] { run(); });
 }
 
+// mutex_ → mutex черги. Працівник відпускає замок черги до перевірки сеансу.
+void RelayClient::invalidate_locked()
+{
+	session_.end();
+	queue_.clear();
+	clear_jobs();
+	if (current_)
+		current_->abort();
+}
+
+bool RelayClient::current_session(const Session &session)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	return !stop_ && session_.accepts(session);
+}
+
 void RelayClient::request_stop()
 {
 	stop_ = true;
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
-		if (current_)
-			current_->abort();
+		invalidate_locked();
 	}
 	cv_.notify_all();
 	for (JobQueue *queue : {&light_, &heavy_}) {
@@ -79,8 +94,7 @@ void RelayClient::set_token(std::string token)
 	std::lock_guard<std::mutex> lock(mutex_);
 	token_ = std::move(token);
 	++token_gen_;
-	if (current_)
-		current_->abort(); // перепідключитись з новим токеном
+	invalidate_locked(); // перепідключитись з новим токеном
 	state_ = token_.empty() ? LinkState::NoToken : LinkState::Connecting;
 	cv_.notify_all();
 }
@@ -91,8 +105,7 @@ void RelayClient::reconnect()
 	if (token_.empty())
 		return;
 	++token_gen_; // будить run(), що чекає після 4002, і скидає паузи
-	if (current_)
-		current_->abort();
+	invalidate_locked();
 	state_ = LinkState::Connecting;
 	cv_.notify_all();
 }
@@ -153,12 +166,8 @@ void RelayClient::run()
 			token = token_;
 			gen = token_gen_;
 			current_ = &ws; // stop()/set_token() можуть обірвати навіть підключення
-			queue_.clear();
 			state_ = LinkState::Connecting; // під тим самим замком, що й токен
 		}
-		// Запити старого з'єднання: сервер їх уже не чекає (відповіді пішли б
-		// у нове з'єднання), а скріншоти й GetStats тягнули б GPU і диск даремно.
-		clear_jobs();
 		if (gen != last_gen) { // новий токен — паузи з нуля
 			attempt = 0;
 			rejected_attempt = 0;
@@ -170,7 +179,7 @@ void RelayClient::run()
 		// caps=replaced: цей клієнт розуміє 4002 і сам не перепідключається —
 		// лише таким сервер шле 4002 (старий клієнт перепідключився б і вибив новий).
 		if (ws.open(server_base(), "/api/ws/obs-relay?caps=replaced", token, http_status)) {
-			kind = serve(ws);
+			kind = serve(ws, gen);
 		} else if (!stop_) {
 			log_handshake_failure(http_status, ws.win_error());
 			kind = classify_handshake(http_status);
@@ -203,14 +212,16 @@ void RelayClient::run()
 	}
 }
 
-CloseKind RelayClient::serve(WsConnection &ws)
+CloseKind RelayClient::serve(WsConnection &ws, int gen)
 {
+	Session session;
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
-		last_scene_.clear(); // ресинк сцени на кожне (пере)підключення
-		live_ = true;
-		if (!token_.empty())
-			state_ = LinkState::Connected;
+		if (stop_ || gen != token_gen_)
+			return CloseKind::Retry;
+		session = session_.begin();
+		last_scene_.clear();
+		state_ = LinkState::Connected;
 	}
 	last_rx_ms_ = now_ms();
 	last_logged_status_ = ULONG_MAX; // наступний збій рукостискання — знову в лог
@@ -228,8 +239,13 @@ CloseKind RelayClient::serve(WsConnection &ws)
 	while (!stop_ && ws.receive_text(frame, close_code)) {
 		last_rx_ms_ = now_ms();
 		if (frame != "pong")
-			handle(frame, last_rx_ms_);
+			handle(frame, last_rx_ms_, session);
 	}
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		invalidate_locked();
+	}
+	cv_.notify_all();
 	CloseKind kind = classify_close(close_code);
 	if (kind == CloseKind::Rejected)
 		obs_log(LOG_WARNING, "eBot rejected the relay token (4001)");
@@ -237,12 +253,6 @@ CloseKind RelayClient::serve(WsConnection &ws)
 		obs_log(LOG_WARNING, "eBot: this channel connected from another OBS (4002), not reconnecting");
 	if (!stop_)
 		set_error(close_code ? "closed by server, code " + std::to_string(close_code) : "connection lost");
-	ws.abort();
-	{
-		std::lock_guard<std::mutex> lock(mutex_);
-		live_ = false;
-	}
-	cv_.notify_all();
 	writer_thread.join();
 	obs_log(LOG_INFO, "disconnected from eBot");
 	return kind;
@@ -257,8 +267,8 @@ void RelayClient::writer(WsConnection &ws)
 		{
 			std::unique_lock<std::mutex> lock(mutex_);
 			cv_.wait_for(lock, std::chrono::milliseconds(1000),
-				     [this] { return stop_ || !live_ || !queue_.empty(); });
-			if (stop_ || !live_)
+				     [this] { return stop_ || !session_.active() || !queue_.empty(); });
+			if (stop_ || !session_.active())
 				return;
 			if (!queue_.empty()) {
 				frame = std::move(queue_.front());
@@ -269,7 +279,8 @@ void RelayClient::writer(WsConnection &ws)
 		if (now - last_rx_ms_ > SILENCE_LIMIT_MS) {
 			obs_log(LOG_WARNING, "no frames from eBot for %d s, reconnecting", SILENCE_LIMIT_MS / 1000);
 			set_error("no frames from server for " + std::to_string(SILENCE_LIMIT_MS / 1000) + " s");
-			ws.abort();
+			std::lock_guard<std::mutex> lock(mutex_);
+			invalidate_locked();
 			return;
 		}
 		if (frame.empty() && now >= next_ping) {
@@ -277,16 +288,17 @@ void RelayClient::writer(WsConnection &ws)
 			next_ping = now + PING_INTERVAL_MS;
 		}
 		if (!frame.empty() && !ws.send_text(frame)) {
-			ws.abort();
+			std::lock_guard<std::mutex> lock(mutex_);
+			invalidate_locked();
 			return;
 		}
 	}
 }
 
-void RelayClient::enqueue(std::string frame)
+void RelayClient::enqueue(std::string frame, const Session &session)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	if (!live_)
+	if (!session_.active() || (session && !session_.accepts(session)))
 		return;
 	queue_.push_back(std::move(frame));
 	cv_.notify_all();
@@ -301,15 +313,19 @@ void RelayClient::push(std::string frame)
 // UI-потік OBS: лише кладе кадр у чергу, нічого не чекає.
 void RelayClient::push_scene(const std::string &scene)
 {
+	push_scene(scene, {});
+}
+
+void RelayClient::push_scene(const std::string &scene, const Session &session)
+{
 	if (scene.empty())
 		return;
-	{
-		std::lock_guard<std::mutex> lock(mutex_);
-		if (!live_ || scene == last_scene_)
-			return;
-		last_scene_ = scene;
-	}
-	enqueue("{\"type\":\"scene_changed\",\"scene\":" + json_quote(scene) + "}");
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!session_.active() || (session && !session_.accepts(session)) || scene == last_scene_)
+		return;
+	last_scene_ = scene;
+	queue_.push_back("{\"type\":\"scene_changed\",\"scene\":" + json_quote(scene) + "}");
+	cv_.notify_all();
 }
 
 void RelayClient::post(JobQueue &queue, long long received_ms, std::function<void()> job)
@@ -444,32 +460,35 @@ static std::string reply_error(const std::string &id, const std::string &error)
 	return "{\"id\":" + json_quote(id) + ",\"error\":" + json_quote(error) + "}";
 }
 
-void RelayClient::start_backup(const std::string &id, const std::string &trigger, const std::string &kinds)
+void RelayClient::start_backup(const std::string &id, const std::string &trigger, const std::string &kinds,
+			       const Session &session)
 {
-	if (backup_running_.exchange(true)) {
-		enqueue(reply_error(id, "Бекап уже завантажується"));
-		return;
-	}
 	std::string token;
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
+		if (!session_.accepts(session))
+			return;
 		token = token_;
+	}
+	if (backup_running_.exchange(true)) {
+		enqueue(reply_error(id, "Бекап уже завантажується"), session);
+		return;
 	}
 	std::lock_guard<std::mutex> lock(backup_mutex_);
 	if (backup_thread_.joinable())
 		backup_thread_.join(); // попередній уже закінчився (backup_running_ був false)
 	// Довгий (до 120 с) — окремим потоком, щоб не тримати інші команди.
-	backup_thread_ = std::thread([this, id, trigger, kinds, token] {
+	backup_thread_ = std::thread([this, id, trigger, kinds, token, session] {
 		try {
-			enqueue(reply_ok(id, do_backup(trigger, kinds, token)));
+			enqueue(reply_ok(id, do_backup(trigger, kinds, token)), session);
 		} catch (const std::exception &e) {
-			enqueue(reply_error(id, e.what()));
+			enqueue(reply_error(id, e.what()), session);
 		}
 		backup_running_ = false;
 	});
 }
 
-void RelayClient::handle(const std::string &raw, long long received_ms)
+void RelayClient::handle(const std::string &raw, long long received_ms, const Session &session)
 {
 	OBSDataAutoRelease msg = obs_data_create_from_json(raw.c_str());
 	if (!msg)
@@ -482,7 +501,7 @@ void RelayClient::handle(const std::string &raw, long long received_ms)
 	OBSDataAutoRelease params(raw_params ? raw_params : obs_data_create());
 
 	if (method == "do_backup") {
-		start_backup(id, obs_data_get_string(params, "trigger"), obs_data_get_string(params, "kinds"));
+		start_backup(id, obs_data_get_string(params, "trigger"), obs_data_get_string(params, "kinds"), session);
 		return;
 	}
 	if (stop_)
@@ -490,17 +509,22 @@ void RelayClient::handle(const std::string &raw, long long received_ms)
 	const char *params_json = obs_data_get_json(params);
 	std::string json = params_json ? params_json : "{}";
 	JobQueue &queue = is_heavy_request(method, obs_data_get_string(params, "request")) ? heavy_ : light_;
-	post(queue, received_ms, [this, id, method, json] {
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!session_.accepts(session))
+		return;
+	post(queue, received_ms, [this, id, method, json, session] {
 		OBSDataAutoRelease job_params = obs_data_create_from_json(json.c_str());
+		if (!current_session(session))
+			return;
 		try {
-			enqueue(reply_ok(id, dispatch(method, job_params)));
+			enqueue(reply_ok(id, dispatch(method, job_params)), session);
 			// OBS шле SCENE_CHANGED лише наприкінці переходу (0,3 с fade, 1–3 с
 			// стингер) — нова сцена вже поточна, тож кажемо серверу одразу. Подія
 			// наприкінці переходу відсіється як повтор.
-			if (method == "set_scene")
-				push_scene(current_scene_name());
+			if (method == "set_scene" && current_session(session))
+				push_scene(current_scene_name(), session);
 		} catch (const std::exception &e) {
-			enqueue(reply_error(id, e.what()));
+			enqueue(reply_error(id, e.what()), session);
 		}
 	});
 }

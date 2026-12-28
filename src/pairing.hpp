@@ -1,5 +1,8 @@
 #pragma once
 #include <string>
+#include "lifetime.hpp"
+
+class QObject;
 
 namespace ebot {
 struct PairStatus {
@@ -8,6 +11,10 @@ struct PairStatus {
 	bool active = false;
 	std::string verify_url; // сторінка підтвердження — якщо браузер не відкрився сам
 };
+BackgroundTasks &background_tasks();
+QObject *dock_callbacks();
+void start_background_tasks();
+void stop_background_tasks();
 void pair_begin();
 void pair_cancel();
 PairStatus pair_status();
