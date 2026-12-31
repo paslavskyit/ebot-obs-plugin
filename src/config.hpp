@@ -16,6 +16,7 @@ void clear_config();
 struct DockPrefs {
 	std::vector<std::string> hidden; // вкладки, сховані в основному доці
 	std::vector<std::string> docks;  // розділи, винесені окремими доками OBS
+	bool focus = false;               // «Режим фокусу»: док без онлайну й відписок
 };
 DockPrefs load_dock_prefs();
 void save_dock_prefs(const DockPrefs &prefs);

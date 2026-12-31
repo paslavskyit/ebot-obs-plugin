@@ -108,6 +108,7 @@ DockPrefs load_dock_prefs()
 		return prefs;
 	prefs.hidden = parse_dock_tabs(obs_data_get_string(data, "hidden"));
 	prefs.docks = parse_dock_tabs(obs_data_get_string(data, "docks"));
+	prefs.focus = obs_data_get_bool(data, "focus");
 	return prefs;
 }
 
@@ -117,6 +118,7 @@ void save_dock_prefs(const DockPrefs &prefs)
 	OBSDataAutoRelease data = obs_data_create();
 	obs_data_set_string(data, "hidden", join_dock_tabs(prefs.hidden).c_str());
 	obs_data_set_string(data, "docks", join_dock_tabs(prefs.docks).c_str());
+	obs_data_set_bool(data, "focus", prefs.focus);
 	obs_data_save_json_safe(data, module_path("dock.json").c_str(), "tmp", "bak");
 }
 

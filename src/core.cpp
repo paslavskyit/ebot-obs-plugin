@@ -380,7 +380,7 @@ std::string dock_view_text(const DockView &view)
 }
 
 std::string dock_enter_path(const std::string &code, const DockTheme &theme, const std::string &only,
-			    const std::vector<std::string> &hidden)
+			    const std::vector<std::string> &hidden, bool focus)
 {
 	std::string path = "/api/obs/dock/enter?code=" + url_encode(code);
 	const std::pair<const char *, const std::string *> colors[] = {
@@ -392,6 +392,8 @@ std::string dock_enter_path(const std::string &code, const DockTheme &theme, con
 			path += std::string("&") + key + "=" + url_encode(*value);
 	if (theme.font_px >= DOCK_FONT_PX_MIN && theme.font_px <= DOCK_FONT_PX_MAX)
 		path += "&fs=" + std::to_string(theme.font_px);
+	if (focus)
+		path += "&focus=1";
 	if (is_dock_tab(only))
 		return path + "&only=" + only;
 	std::string hide = join_dock_tabs(parse_dock_tabs(join_dock_tabs(hidden)));

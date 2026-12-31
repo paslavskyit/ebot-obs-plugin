@@ -254,6 +254,9 @@ int main()
 	       "/api/obs/dock/enter?code=c&hide=viewers%2Craid");
 	// Окремий док показує один розділ: сховані вкладки основного доку його не стосуються.
 	assert(dock_enter_path("c", DockTheme{}, "music", {"music"}) == "/api/obs/dock/enter?code=c&only=music");
+	// «Режим фокусу» діє і на основний док зі схованими вкладками, і на окремий.
+	assert(dock_enter_path("c", DockTheme{}, "", {"raid"}, true) == "/api/obs/dock/enter?code=c&focus=1&hide=raid");
+	assert(dock_enter_path("c", DockTheme{}, "chat", {}, true) == "/api/obs/dock/enter?code=c&focus=1&only=chat");
 
 	// Заокруглення камери: px з сервера — у межах, сміття — 0.
 	assert(clamp_mask_px(24.4) == 24);
