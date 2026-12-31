@@ -214,18 +214,19 @@ static void load_panel(Panel &panel, bool manual = true)
 	auto gen = panel.request.begin();
 	std::string only = panel.only;
 	std::vector<std::string> hidden = g_prefs.hidden;
+	bool focus = g_prefs.focus;
 	DockTheme theme = current_theme(); // палітра — лише з UI-потоку
 	panel.loaded = true;
 	panel.failed = false;
 	if (manual)
 		panel.retry_attempt = 0;
 	show_note(panel, t("Dock.Opening"));
-	background_tasks().launch([gen, only, hidden, theme] {
+	background_tasks().launch([gen, only, hidden, focus, theme] {
 		unsigned long status = 0;
 		std::string code = dock_handoff_code(status);
 		QMetaObject::invokeMethod(
 			dock_callbacks(),
-			[gen, only, hidden, theme, code, status] {
+			[gen, only, hidden, focus, theme, code, status] {
 				// Окремий док за цей час могли прибрати — шукаємо док заново.
 				Panel *target = panel_for(only);
 				if (!target || !target->request.accepts(gen) || !g_cef || !target->root || !target->layout)
@@ -249,7 +250,7 @@ static void load_panel(Panel &panel, bool manual = true)
 				}
 				target->retry_attempt = 0;
 				show_note(*target, "");
-				open_url(*target, server_base() + dock_enter_path(code, theme, only, hidden));
+				open_url(*target, server_base() + dock_enter_path(code, theme, only, hidden, focus));
 			},
 			Qt::QueuedConnection);
 	});
@@ -657,6 +658,7 @@ static std::string diagnostics_text()
 		" border " + theme.border + " accent " + theme.accent + ", font " + std::to_string(theme.font_px) + " px";
 	text += "\nHidden tabs: " + or_dash(join_dock_tabs(g_prefs.hidden));
 	text += "\nOwn docks: " + or_dash(join_dock_tabs(g_prefs.docks));
+	text += "\nFocus mode: " + std::string(g_prefs.focus ? "on" : "off");
 	text += "\nDock ebot-dock: " + dock_view_text(view_of(g_main));
 	for (const auto &entry : g_extra)
 		text += "\nDock " + dock_id(entry.first) + ": " + dock_view_text(view_of(entry.second));
@@ -783,6 +785,18 @@ void create_dock()
 		// Док могли закрити хрестиком OBS — галочку звіряємо щоразу, як меню відкривають.
 		QObject::connect(docks_menu, &QMenu::aboutToShow, own, [own, tab] { own->setChecked(extra_dock_open(tab)); });
 	}
+	// «Режим фокусу»: усі відкриті доки без онлайну й відписок.
+	QAction *focus_action = more_menu->addAction(t("Menu.Focus"));
+	focus_action->setCheckable(true);
+	focus_action->setToolTip(t("Menu.FocusHint"));
+	more_menu->setToolTipsVisible(true); // без цього QMenu підказок не показує
+	focus_action->setChecked(g_prefs.focus);
+	QObject::connect(focus_action, &QAction::triggered, [](bool on) {
+		g_prefs.focus = on;
+		save_dock_prefs(g_prefs);
+		if (g_main.loaded)
+			reload_all();
+	});
 	more_menu->addSeparator();
 	// «…» — далі ще питання; так пише й OBS у своїх меню.
 	QAction *disconnect_action = more_menu->addAction(t("Button.Disconnect") + QStringLiteral("…"));

@@ -185,8 +185,9 @@ struct DockView {
 std::string dock_view_text(const DockView &view);
 // /api/obs/dock/enter?code=…&bg=%23rrggbb… — невалідні кольори просто не йдуть.
 // only — один розділ без навігації (окремий док); hidden — вкладки, сховані в основному доці.
+// focus — «Режим фокусу»: сторінка ховає онлайн і відписки; діє й на окремі доки.
 std::string dock_enter_path(const std::string &code, const DockTheme &theme, const std::string &only = "",
-			    const std::vector<std::string> &hidden = {});
+			    const std::vector<std::string> &hidden = {}, bool focus = false);
 
 struct MicLevel {
 	size_t samples = 0;
